@@ -3,6 +3,7 @@ package com.insurance.claim_service.controller;
 
 import com.insurance.claim_service.client.PolicyClient;
 import com.insurance.claim_service.client.SettlementClient;
+import com.insurance.claim_service.client.NotificationClient;
 import com.insurance.claim_service.dto.PolicyResponse;
 import com.insurance.claim_service.dto.SettlementResponse;
 import com.insurance.claim_service.entity.Claim;
@@ -21,21 +22,36 @@ public class ClaimController {
     private final ClaimRepository claimRepository;
     private final PolicyClient policyClient;
     private final SettlementClient settlementClient;
+    private final NotificationClient notificationClient;
 
     public ClaimController(
             ClaimRepository claimRepository,
             PolicyClient policyClient,
-            SettlementClient settlementClient) {
+            SettlementClient settlementClient,
+            NotificationClient notificationClient) {
 
         this.claimRepository = claimRepository;
         this.policyClient = policyClient;
         this.settlementClient = settlementClient;
+        this.notificationClient = notificationClient;
     }
 
-    // CREATE CLAIM
+    // CREATE CLAIM AND SEND NOTIFICATION
     @PostMapping
     public Claim createClaim(@RequestBody Claim claim) {
-        return claimRepository.save(claim);
+
+        claim.setStatus("SUBMITTED");
+
+        Claim savedClaim = claimRepository.save(claim);
+
+        notificationClient.createNotification(
+                savedClaim.getClaimantEmail(),
+                "Your claim " + savedClaim.getClaimNumber()
+                        + " has been submitted successfully.",
+                "CLAIM_SUBMITTED"
+        );
+
+        return savedClaim;
     }
 
     // GET ALL CLAIMS
@@ -67,6 +83,7 @@ public class ClaimController {
 
         claim.setPolicyNumber(updatedClaim.getPolicyNumber());
         claim.setClaimantName(updatedClaim.getClaimantName());
+        claim.setClaimantEmail(updatedClaim.getClaimantEmail());
         claim.setClaimAmount(updatedClaim.getClaimAmount());
         claim.setStatus(updatedClaim.getStatus());
 
@@ -99,7 +116,6 @@ public class ClaimController {
                 .orElseThrow(() ->
                         new RuntimeException("Claim not found"));
 
-        // Check whether settlement already exists
         SettlementResponse existingSettlement =
                 settlementClient.getSettlementByClaimNumber(
                         claim.getClaimNumber());
@@ -109,44 +125,64 @@ public class ClaimController {
                     + existingSettlement.getSettlementNumber();
         }
 
-        // Forward JWT token to Policy Service
         String authorizationHeader =
                 request.getHeader("Authorization");
 
-        // Get policy details
         PolicyResponse policy =
                 policyClient.getPolicy(
                         claim.getPolicyNumber(),
                         authorizationHeader);
 
-        // Check policy status
+        // REJECT IF POLICY IS INACTIVE
         if (!policy.isActive()) {
 
             claim.setStatus("REJECTED");
             claimRepository.save(claim);
 
+            notificationClient.createNotification(
+                    claim.getClaimantEmail(),
+                    "Your claim " + claim.getClaimNumber()
+                            + " was rejected because the policy is inactive.",
+                    "CLAIM_REJECTED"
+            );
+
             return "Claim REJECTED: Policy is not active";
         }
 
-        // Check coverage limit
+        // REJECT IF CLAIM EXCEEDS COVERAGE
         if (claim.getClaimAmount() > policy.getCoverageLimit()) {
 
             claim.setStatus("REJECTED");
             claimRepository.save(claim);
 
+            notificationClient.createNotification(
+                    claim.getClaimantEmail(),
+                    "Your claim " + claim.getClaimNumber()
+                            + " was rejected because the claim amount exceeds the coverage limit.",
+                    "CLAIM_REJECTED"
+            );
+
             return "Claim REJECTED: Claim amount exceeds coverage limit";
         }
 
-        // Create settlement
+        // CREATE SETTLEMENT
         SettlementResponse settlement =
                 settlementClient.createSettlement(
                         claim.getClaimNumber(),
                         claim.getPolicyNumber(),
                         claim.getClaimAmount());
 
-        // Update claim status
+        // APPROVE CLAIM
         claim.setStatus("APPROVED");
         claimRepository.save(claim);
+
+        notificationClient.createNotification(
+                claim.getClaimantEmail(),
+                "Your claim " + claim.getClaimNumber()
+                        + " has been approved. Settlement Number: "
+                        + settlement.getSettlementNumber(),
+                "CLAIM_APPROVED"
+        );
 
         return "Claim APPROVED: Settlement created successfully. "
                 + "Settlement Number: "

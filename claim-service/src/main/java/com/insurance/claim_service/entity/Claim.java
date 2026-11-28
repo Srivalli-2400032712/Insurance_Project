@@ -1,3 +1,4 @@
+
 package com.insurance.claim_service.entity;
 
 import jakarta.persistence.Entity;
@@ -15,6 +16,7 @@ public class Claim {
     private String claimNumber;
     private String policyNumber;
     private String claimantName;
+    private String claimantEmail;
     private double claimAmount;
     private String status;
 
@@ -51,6 +53,14 @@ public class Claim {
 
     public void setClaimantName(String claimantName) {
         this.claimantName = claimantName;
+    }
+
+    public String getClaimantEmail() {
+        return claimantEmail;
+    }
+
+    public void setClaimantEmail(String claimantEmail) {
+        this.claimantEmail = claimantEmail;
     }
 
     public double getClaimAmount() {
